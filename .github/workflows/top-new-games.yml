@@ -77,4 +77,5 @@ jobs:
           key: top-new-state-${{ github.run_id }}
 
       - name: Commit the day's data
-        run: bash scripts/commit-data.sh data/top-new "Top new games: data for $(date -u +%F)"
+        run: |
+          bash scripts/commit-data.sh data/top-new "Top new games: data for $(date -u +%F)"
