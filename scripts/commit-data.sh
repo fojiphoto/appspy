@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Commits one data folder and pushes it, for the daily collector workflows.
 #
-#   bash scripts/commit-data.sh <path> <commit message>
+#   bash scripts/commit-data.sh "<path> [<path> ...]" <commit message>
 #
 # Two collectors run each morning and push to the same branch, so a push can be rejected because
 # the other one pushed first. They never touch the same files, so rebasing and pushing again
@@ -15,7 +15,9 @@ message="$2"
 git config user.name "Nawaz Ali"
 git config user.email "fojiphoto161@gmail.com"
 
-git add -- "$path"
+# Unquoted on purpose: the first argument may list several folders, separated by spaces.
+# shellcheck disable=SC2086
+git add -- $path
 if git diff --cached --quiet; then
   echo "No change in $path."
   exit 0

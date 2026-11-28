@@ -1,0 +1,39 @@
+name: Steam Trends (daily)
+
+# Reads Steam's Top Wishlisted, Popular Upcoming, Top Sellers and Most Played lists and the details
+# of every game on them, and commits the result. The commit makes Vercel rebuild
+# appspy.factorialstudio.com. See scripts/steam/collect.mjs.
+#
+# Needs no state between runs: each day's snapshot is committed in data/steam/snapshots/, and the
+# next run compares against it.
+
+on:
+  schedule:
+    - cron: '30 1 * * *'   # 01:30 UTC = 06:30 in Lahore
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: steam-trends
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Uses only Node's own fetch, so no npm install is needed.
+      - name: Collect
+        run: node scripts/steam/collect.mjs
+
+      - name: Commit the day's data
+        run: |
+          bash scripts/commit-data.sh "public/data/steam data/steam" "Steam trends: data for $(date -u +%F)"

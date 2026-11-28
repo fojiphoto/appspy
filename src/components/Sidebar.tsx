@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   Home, Globe, Package, Bookmark, TrendingUp, Flame,
   GitCompareArrows, Search, MapPin, Megaphone, Wrench,
-  Bell, BarChart2, Sparkles, ChevronRight, Trophy,
+  Bell, BarChart2, Sparkles, ChevronRight, Trophy, Gamepad2,
 } from 'lucide-react';
 
 // Google Play icon
@@ -45,6 +45,7 @@ const NAV = [
   { href: '/top-charts',   icon: TrendingUp,       label: 'Top Charts' },
   { href: '/trending',     icon: Flame,            label: 'Trending' },
   { href: '/top-new-games', icon: Trophy,          label: 'Top New Games' },
+  { href: '/steam-trends',  icon: Gamepad2,        label: 'Steam Trends' },
   { href: '/new-releases', icon: Sparkles,         label: 'New Releases' },
   { href: '/compare',      icon: GitCompareArrows, label: 'Compare' },
   { href: '/keyword',      icon: Search,           label: 'Keyword' },
