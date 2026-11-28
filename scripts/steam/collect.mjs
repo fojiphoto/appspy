@@ -174,17 +174,19 @@ async function tagNames() {
  * four parallel requests from the PC got 377 answers out of 1,050 in 88 minutes and then the address
  * was blocked; one request every 1.5 s from a runner got 68 before three 429s in a row). So:
  *   - reads are FOLLOWER_GAP_MS apart, in priority order (the wishlist list first);
- *   - a 429 waits longer each time it repeats (BACKOFF_MS), and the run gives up on followers only
- *     after all of those waits fail, or past FOLLOWER_BUDGET_MS;
+ *   - a 429 waits ten minutes (BACKOFF_MS), and the run gives up on followers only after three
+ *     waits in a row fail, or past FOLLOWER_BUDGET_MS;
  *   - counts already read earlier the same day are kept and not asked again (see the caller), so
- *     the workflow's two daily runs add up.
+ *     the workflow's three daily runs add up.
  *
  * Returns appid -> count; a game whose hub does not exist yet maps to null. Games not reached are
  * absent, and the caller carries their last known count forward, marked with its date.
  */
 const FOLLOWER_GAP_MS = 3000;
 const FOLLOWER_BUDGET_MS = 100 * 60 * 1000;
-const BACKOFF_MS = [2, 5, 10].map((m) => m * 60 * 1000);
+// Seen from a runner on 2026-11-28: about 60 reads are allowed, then 429 for roughly ten minutes,
+// then about 60 more. Waits of 2 and 5 minutes only ever got another 429, so each wait is ten.
+const BACKOFF_MS = [10, 10, 10].map((m) => m * 60 * 1000);
 
 async function readFollowers(appids) {
   const out = {};

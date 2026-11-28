@@ -8,11 +8,13 @@ name: Steam Trends (daily)
 # next run compares against it.
 
 on:
-  # Twice a day: steamcommunity.com lets only some follower counts be read per run, and the second
-  # run reads the ones the first did not reach (counts read earlier the same day are kept).
+  # Three times a day: steamcommunity.com lets a run read only about 500 follower counts, and each
+  # later run reads the ones the earlier ones did not reach (counts read the same day are kept).
+  # The lists and details are refreshed by every run; the first run of the day sets the ranks.
   schedule:
     - cron: '30 1 * * *'    # 01:30 UTC = 06:30 in Lahore
-    - cron: '30 13 * * *'   # 13:30 UTC = 18:30 in Lahore
+    - cron: '30 9 * * *'    # 09:30 UTC = 14:30 in Lahore
+    - cron: '30 17 * * *'   # 17:30 UTC = 22:30 in Lahore
   workflow_dispatch:
 
 permissions:
