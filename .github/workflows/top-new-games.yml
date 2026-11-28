@@ -1,0 +1,80 @@
+name: Top New Games (daily)
+
+# Collects new Android games from Google Play and commits the tables to data/top-new/. The commit
+# makes Vercel rebuild appspy.factorialstudio.com. See scripts/top-new/collect.mjs.
+#
+# This replaced the Windows scheduled task on the owner's PC (2026-11-28): it runs in the cloud,
+# whether or not that PC is on.
+#
+# The collector's working state (known.json, tracked.json, developers.json; about 23 MB) is not
+# committed. It is kept in the Actions cache between runs. When there is no cache yet, the
+# "top-new-state-seed" release asset is used, and failing that the collector rebuilds the state
+# from nothing, which takes about three hours once.
+
+on:
+  schedule:
+    - cron: '0 1 * * *'   # 01:00 UTC = 06:00 in Lahore
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: top-new-games
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Restore the collector's state
+        id: state
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/top-new/known.json
+            data/top-new/tracked.json
+            data/top-new/developers.json
+          key: top-new-state-${{ github.run_id }}
+          restore-keys: top-new-state-
+
+      - name: No cache yet, so use the seed
+        if: steps.state.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download top-new-state-seed --pattern 'top-new-state.tar.gz' --dir /tmp 2>/dev/null; then
+            tar -xzf /tmp/top-new-state.tar.gz -C data/top-new
+            echo "Seeded from the release asset."
+          else
+            echo "No seed either. The collector rebuilds its state from nothing."
+          fi
+          ls -la data/top-new
+
+      # Exits non-zero, and writes nothing, when Google Play refuses too many requests. The site then
+      # keeps the last good tables.
+      - name: Collect
+        run: node scripts/top-new/collect.mjs
+
+      - name: Save the collector's state
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/top-new/known.json
+            data/top-new/tracked.json
+            data/top-new/developers.json
+          key: top-new-state-${{ github.run_id }}
+
+      - name: Commit the day's data
+        run: bash scripts/commit-data.sh data/top-new "Top new games: data for $(date -u +%F)"
