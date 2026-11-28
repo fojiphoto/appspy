@@ -8,8 +8,11 @@ name: Steam Trends (daily)
 # next run compares against it.
 
 on:
+  # Twice a day: steamcommunity.com lets only some follower counts be read per run, and the second
+  # run reads the ones the first did not reach (counts read earlier the same day are kept).
   schedule:
-    - cron: '30 1 * * *'   # 01:30 UTC = 06:30 in Lahore
+    - cron: '30 1 * * *'    # 01:30 UTC = 06:30 in Lahore
+    - cron: '30 13 * * *'   # 13:30 UTC = 18:30 in Lahore
   workflow_dispatch:
 
 permissions:
@@ -22,7 +25,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 

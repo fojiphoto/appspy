@@ -170,22 +170,28 @@ async function tagNames() {
 /**
  * Followers of each game's community hub, read one at a time.
  *
- * steamcommunity.com answers 429 to anyone who asks quickly: four requests in parallel got 377
- * answers out of 1,050 in 88 minutes on 2026-11-28, and then blocked the address outright. So the
- * reads are spaced FOLLOWER_GAP_MS apart, in priority order (the wishlist list first). A 429 pauses
- * for a minute; three in a row, or running past FOLLOWER_BUDGET_MS, ends the reading for the day.
+ * steamcommunity.com answers 429 to anyone who asks quickly, GitHub's runners included (2026-11-28:
+ * four parallel requests from the PC got 377 answers out of 1,050 in 88 minutes and then the address
+ * was blocked; one request every 1.5 s from a runner got 68 before three 429s in a row). So:
+ *   - reads are FOLLOWER_GAP_MS apart, in priority order (the wishlist list first);
+ *   - a 429 waits longer each time it repeats (BACKOFF_MS), and the run gives up on followers only
+ *     after all of those waits fail, or past FOLLOWER_BUDGET_MS;
+ *   - counts already read earlier the same day are kept and not asked again (see the caller), so
+ *     the workflow's two daily runs add up.
  *
  * Returns appid -> count; a game whose hub does not exist yet maps to null. Games not reached are
  * absent, and the caller carries their last known count forward, marked with its date.
  */
-const FOLLOWER_GAP_MS = 1500;
-const FOLLOWER_BUDGET_MS = 40 * 60 * 1000;
+const FOLLOWER_GAP_MS = 3000;
+const FOLLOWER_BUDGET_MS = 100 * 60 * 1000;
+const BACKOFF_MS = [2, 5, 10].map((m) => m * 60 * 1000);
 
 async function readFollowers(appids) {
   const out = {};
   const started = Date.now();
   let blockedInARow = 0;
-  for (const appid of appids) {
+  for (let i = 0; i < appids.length; i++) {
+    const appid = appids[i];
     if (Date.now() - started > FOLLOWER_BUDGET_MS) { console.log('      followers: time budget used up'); break; }
     let res;
     try {
@@ -193,8 +199,10 @@ async function readFollowers(appids) {
     } catch { await sleep(FOLLOWER_GAP_MS); continue; }
     if (res.status === 429) {
       await res.arrayBuffer().catch(() => {});
-      if (++blockedInARow >= 3) { console.log('      followers: Steam keeps answering 429; stopping for today'); break; }
-      await sleep(60000);
+      if (blockedInARow >= BACKOFF_MS.length) { console.log(`      followers: Steam keeps answering 429; stopping after ${Object.keys(out).length}`); break; }
+      console.log(`      followers: 429 after ${Object.keys(out).length}; waiting ${BACKOFF_MS[blockedInARow] / 60000} min`);
+      await sleep(BACKOFF_MS[blockedInARow++]);
+      i--;                                                     // ask for the same game again
       continue;
     }
     blockedInARow = 0;
@@ -305,7 +313,15 @@ const prevForCarry = await (async () => {
   const files = (await readdir(SNAPS).catch(() => [])).filter((f) => f.endsWith('.json') && f.slice(0, 10) < today).sort();
   return files.length ? readJson(join(SNAPS, files[files.length - 1]), null) : null;
 })();
-const read = await readFollowers(followerIds);
+// Counts already read today by an earlier run are kept, so only the rest are asked for.
+const sameDay = await readJson(join(SNAPS, `${today}.json`), null);
+const readEarlierToday = {};
+for (const [appid, n] of Object.entries(sameDay?.followers || {})) {
+  if (!sameDay.followersOn?.[appid]) readEarlierToday[appid] = n;
+}
+const toRead = followerIds.filter((appid) => !(appid in readEarlierToday));
+console.log(`      followers already read today: ${Object.keys(readEarlierToday).length}; to read now: ${toRead.length}`);
+const read = { ...readEarlierToday, ...(await readFollowers(toRead)) };
 let fRead = 0; let fCarried = 0;
 for (const appid of followerIds) {
   if (appid in read) {
