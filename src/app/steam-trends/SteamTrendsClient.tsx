@@ -1,5 +1,5 @@
 'use client';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Download, ExternalLink, Search } from 'lucide-react';
 import {
   type Division, type SteamDetail, type SteamIndex, type SteamListName, type SteamMeta, type SteamRow,
@@ -80,6 +80,48 @@ function Movement({ g, show }: { g: SteamRow; show: boolean }) {
     : <span className="ml-1 inline-flex items-center text-[10px] text-rose-400"><ArrowDown size={10} />{-diff}</span>;
 }
 
+/**
+ * Sortable columns. The first click on a number column puts the highest first; on a rank, a name or
+ * a date it puts #1, A or the earliest first. The second click reverses it. Games with no value for
+ * the column (no followers yet, no exact date) always go to the bottom, in either direction.
+ */
+type SortKey = 'rank' | 'name' | 'division' | 'release' | 'wishlistRank' | 'followers' | 'gained' | 'wishlists'
+  | 'players' | 'reviews' | 'sales' | 'revenue' | 'price';
+const ASC_FIRST = new Set<SortKey>(['rank', 'name', 'division', 'release', 'wishlistRank']);
+const DIVISION_ORDER: Record<Division, number> = { AAA: 0, AA: 1, Indie: 2 };
+
+function sortValue(g: SteamRow, key: SortKey): number | string | null {
+  switch (key) {
+    case 'rank': return g.rank;
+    case 'name': return g.name.toLowerCase();
+    case 'division': return DIVISION_ORDER[g.division];
+    case 'release': return g.releaseDate ?? null;
+    case 'wishlistRank': return g.wishlistRank ?? null;
+    case 'followers': case 'wishlists': return g.followers ?? null;
+    case 'gained': return g.followersD7 ?? g.followersD1 ?? null;
+    case 'players': return g.playersNow ?? null;
+    case 'reviews': case 'sales': return g.reviewCount ?? null;
+    case 'revenue': return estRevenue(g)?.low ?? null;
+    case 'price': return g.free ? 0 : g.priceCents ?? null;
+  }
+}
+
+function SortTh({ label, k, sort, onSort, align = 'right', title }: {
+  label: ReactNode; k: SortKey; sort: { key: SortKey; asc: boolean } | null; onSort: (k: SortKey) => void;
+  align?: 'left' | 'right'; title?: string;
+}) {
+  const active = sort?.key === k;
+  return (
+    <th className={`px-3 py-2.5 font-medium ${align === 'right' ? 'text-right' : 'text-left'}`} title={title}>
+      <button type="button" onClick={() => onSort(k)}
+        className={`inline-flex items-center gap-1 hover:text-white ${active ? 'text-white' : ''}`}>
+        {label}
+        {active && (sort.asc ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+      </button>
+    </th>
+  );
+}
+
 function Badge({ d }: { d: Division }) {
   return <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${DIVISION_STYLE[d]}`}>{d}</span>;
 }
@@ -117,6 +159,7 @@ export default function SteamTrendsClient() {
   const [open, setOpen] = useState<number | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const [showMethod, setShowMethod] = useState(false);
+  const [sort, setSort] = useState<{ key: SortKey; asc: boolean } | null>(null);
   const loading = useRef(new Set<string>());
 
   const load = useCallback((name: SteamListName) => {
@@ -185,12 +228,32 @@ export default function SteamTrendsClient() {
   const filtered = useMemo(() => {
     if (!base) return [];
     const q = query.trim().toLowerCase();
-    return base.filter((g) => (division === 'All' || g.division === division)
+    const kept = base.filter((g) => (division === 'All' || g.division === division)
       && (!onlyFree || g.free) && (!onlyEarly || g.earlyAccess) && (!onlyDemo || g.demo)
       && (!tag || (g.tags || []).includes(tag))
       && (!q || g.name.toLowerCase().includes(q) || (g.developers || []).join(' ').toLowerCase().includes(q)
         || (g.publishers || []).join(' ').toLowerCase().includes(q)));
-  }, [base, division, onlyFree, onlyEarly, onlyDemo, tag, query]);
+    if (!sort) return kept;
+    return [...kept].sort((a, b) => {
+      const x = sortValue(a, sort.key); const y = sortValue(b, sort.key);
+      if (x == null || y == null) return x == null && y == null ? a.rank - b.rank : x == null ? 1 : -1;
+      const c = x < y ? -1 : x > y ? 1 : 0;
+      return (sort.asc ? c : -c) || a.rank - b.rank;
+    });
+  }, [base, division, onlyFree, onlyEarly, onlyDemo, tag, query, sort]);
+
+  /** First click: the natural direction for the column; second click: the other way. */
+  const onSort = (k: SortKey) => {
+    setLimit(PAGE);
+    setSort((s) => (s?.key === k ? { key: k, asc: !s.asc } : { key: k, asc: ASC_FIRST.has(k) }));
+  };
+
+  /** A list tab, even the one already open, starts it fresh: every filter, search and sort cleared. */
+  const openView = (v: View) => {
+    setView(v); setDivision('All'); setOnlyFree(false); setOnlyEarly(false); setOnlyDemo(false);
+    setReleaseWindow('all'); setSortByDate(false); setTag(''); setQuery(''); setSort(null);
+    setOpen(null); setLimit(PAGE);
+  };
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { All: base?.length || 0, AAA: 0, AA: 0, Indie: 0 };
@@ -255,7 +318,7 @@ export default function SteamTrendsClient() {
       {/* ── list tabs ───────────────────────────────────────────────────── */}
       <div className="inline-flex flex-wrap rounded-lg border border-white/10 bg-white/5 p-1">
         {VIEWS.map((v) => (
-          <button key={v.key} type="button" onClick={() => { setView(v.key); setOpen(null); setLimit(PAGE); setTag(''); }}
+          <button key={v.key} type="button" onClick={() => openView(v.key)}
             className={`px-3 py-1.5 text-sm rounded-md transition ${view === v.key ? 'bg-indigo-500 text-white' : 'text-gray-300 hover:text-white'}`}>
             {v.label}
             {v.key !== 'rising' && meta.run.lists[v.key as SteamListName] != null && (
@@ -359,26 +422,26 @@ export default function SteamTrendsClient() {
           <table className="w-full min-w-[1150px] text-sm">
             <thead className="bg-white/5 text-xs text-gray-400">
               <tr>
-                <th className="px-3 py-2.5 text-left font-medium">#</th>
-                <th className="px-3 py-2.5 text-left font-medium">Game</th>
-                <th className="px-3 py-2.5 text-left font-medium">Division</th>
-                <th className="px-3 py-2.5 text-right font-medium">{upcoming ? 'Release' : 'Released'}</th>
+                <SortTh label="#" k="rank" sort={sort} onSort={onSort} align="left" title="Position in this list. Click again to reverse." />
+                <SortTh label="Game" k="name" sort={sort} onSort={onSort} align="left" />
+                <SortTh label="Division" k="division" sort={sort} onSort={onSort} align="left" />
+                <SortTh label={upcoming ? 'Release' : 'Released'} k="release" sort={sort} onSort={onSort} title="Games without an exact date go to the bottom" />
                 {upcoming ? (
                   <>
-                    <th className="px-3 py-2.5 text-right font-medium" title="Position in Steam's Top Wishlisted">Wishlist rank</th>
-                    <th className="px-3 py-2.5 text-right font-medium" title="Members of the game's Steam community hub">Followers</th>
-                    <th className="px-3 py-2.5 text-right font-medium" title="Followers gained since the previous day; below, over about a week">Gained</th>
-                    <th className="px-3 py-2.5 text-right font-medium" title={`Followers x ${WISHLISTS_PER_FOLLOWER[0]} to ${WISHLISTS_PER_FOLLOWER[1]}`}><span className="text-amber-300">Est.</span> wishlists</th>
+                    <SortTh label="Wishlist rank" k="wishlistRank" sort={sort} onSort={onSort} title="Position in Steam's Top Wishlisted" />
+                    <SortTh label="Followers" k="followers" sort={sort} onSort={onSort} title="Members of the game's Steam community hub" />
+                    <SortTh label="Gained" k="gained" sort={sort} onSort={onSort} title="Followers gained over about a week, or since the previous day until a week of data exists" />
+                    <SortTh label={<><span className="text-amber-300">Est.</span> wishlists</>} k="wishlists" sort={sort} onSort={onSort} title={`Followers x ${WISHLISTS_PER_FOLLOWER[0]} to ${WISHLISTS_PER_FOLLOWER[1]}`} />
                   </>
                 ) : (
                   <>
-                    <th className="px-3 py-2.5 text-right font-medium">Players now</th>
-                    <th className="px-3 py-2.5 text-right font-medium">Reviews</th>
-                    <th className="px-3 py-2.5 text-right font-medium" title={`Reviews x ${SALES_PER_REVIEW[0]} to ${SALES_PER_REVIEW[1]}`}><span className="text-amber-300">Est.</span> copies sold</th>
-                    <th className="px-3 py-2.5 text-right font-medium" title="Estimated copies x the full US price (not today's sale price), before Steam's cut"><span className="text-amber-300">Est.</span> gross revenue</th>
+                    <SortTh label="Players now" k="players" sort={sort} onSort={onSort} />
+                    <SortTh label="Reviews" k="reviews" sort={sort} onSort={onSort} />
+                    <SortTh label={<><span className="text-amber-300">Est.</span> copies sold</>} k="sales" sort={sort} onSort={onSort} title={`Reviews x ${SALES_PER_REVIEW[0]} to ${SALES_PER_REVIEW[1]}`} />
+                    <SortTh label={<><span className="text-amber-300">Est.</span> gross revenue</>} k="revenue" sort={sort} onSort={onSort} title="Estimated copies x the full US price (not today's sale price), before Steam's cut" />
                   </>
                 )}
-                <th className="px-3 py-2.5 text-right font-medium">Price</th>
+                <SortTh label="Price" k="price" sort={sort} onSort={onSort} title="Full price; free games count as 0" />
                 <th className="px-3 py-2.5 text-left font-medium">Tags</th>
               </tr>
             </thead>
