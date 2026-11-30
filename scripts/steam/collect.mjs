@@ -5,48 +5,71 @@
  *   node scripts/steam/collect.mjs
  *
  * WHAT IT ANSWERS
- * "What is hot on Steam now, and what is about to be?" It reads Steam's own ranked lists every day,
- * 500 deep, and the details of every game on them:
+ * "What is hot on Steam now, and what is about to be?", with no upcoming game left out. Every day
+ * it reads these of Steam's own lists, and the details of every game on them:
  *
- *   wishlist     Top Wishlisted: upcoming games, by Steam's wishlist rank
- *   upcoming     Popular Upcoming
- *   topsellers   Top Sellers, United States
+ *   wishlist     Top Wishlisted, ALL of it (about 5,300 upcoming games), in Steam's wishlist order
+ *   upcoming     Popular Upcoming, 10,000 deep, in Steam's popularity order
+ *   comingsoon   "All upcoming": every upcoming game that is on either list above, or has a release
+ *                date in the next RELEVANT_DAYS days
+ *   (every)      ALL upcoming games on Steam (about 62,000), by IStoreQueryService, for search
+ *   topsellers   Top Sellers in the United States, 500 deep
  *   mostplayed   Most Played (Steam's weekly chart, 100 deep)
  *   newreleases  games on Top Sellers or Most Played that came out in the last 90 days
  *
+ * Until 2026-11-30 the lists stopped at 500. Dumpster Gang (wishlist #136, Popular Upcoming #6,
+ * releasing Dec 3 with a demo) was in the data but out of sight; a game at wishlist #600, or one
+ * on no popularity list, was not collected at all. Reading the full lists, and every upcoming game
+ * through IStoreQueryService, closes that gap; the coverage check below proves it every run.
+ *
+ * The store's own "Coming Soon" search list is not used: it holds only about 16,500 of the 62,000
+ * upcoming games, and its pages overlap (3,900 rows gave 3,354 distinct games on 2026-11-30).
+ *
+ * COVERAGE CHECK
+ * Steam reports how many games each list holds. A full list must come back with at least 98% of
+ * that count (the rest are bundles and non-game rows, which are skipped), and the full upcoming
+ * enumeration with at least 99%. Anything less fails the run, so a half-read list can never replace
+ * a good one. The counts are published with the data and shown on the page.
+ *
  * SOURCES (all public; no key, no account)
  *   store.steampowered.com/search/results   the lists, in Steam's order (the store page's own feed)
+ *   IStoreQueryService/Query                every upcoming game, 1,000 at a time; sort 2 (by appid) is
+ *                                           the only order that stays the same between calls (Web API)
  *   IStoreBrowseService/GetItems            details: developer, publisher, tags, release, price,
  *                                           reviews, platforms, demo, languages, images (Web API)
+ *   IStoreService/GetTagList                tag names (Web API)
  *   ISteamChartsService/GetMostPlayedGames  the Most Played chart (Web API)
  *   ISteamUserStats/GetNumberOfCurrentPlayers  players right now, released games (Web API)
  *   steamcommunity.com/games/<id>/memberslistxml  followers of the game's community hub
  *
  * Steam publishes no wishlist or sales numbers. Followers are public and are the best daily signal
- * for an unreleased game: tomorrow's run compares them, so "followers gained" becomes measured.
- * Wishlist and sales figures on the page are estimates from followers and review counts, and are
- * labelled so.
+ * for an unreleased game; steamcommunity.com lets only a few hundred be read per run, so they are
+ * read in priority order (see FOLLOWER_PRIORITY) and the rest carry their last count.
  *
- * FILES
- *   public/data/steam/latest.json        what the page loads (fetched by the browser)
- *   data/steam/snapshots/YYYY-MM-DD.json ranks, followers, players and review counts for the day
- *
- * Nothing is written unless every list came back, so a failed run never replaces good data.
+ * FILES (public/data/steam/, fetched by the browser; one file per view so a view loads only its own)
+ *   meta.json           date, run report, coverage, division rules
+ *   list-<name>.json    the rows of one list, in its order
+ *   details/<n>.json    the long fields of each game (description, images, links), by appid % 50
+ *   index.json          appid -> name and position in every list, for search across all lists
+ * and data/steam/snapshots/YYYY-MM-DD.json: ranks, followers, players and reviews for the day.
  */
 
-import { mkdir, readFile, writeFile, readdir, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, readdir, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { divisionOf, AAA_PUBLISHERS, INDIE_TAG } from './divisions.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 const SNAPS = join(ROOT, 'data', 'steam', 'snapshots');
-const OUT = join(ROOT, 'public', 'data', 'steam', 'latest.json');
+const OUT = join(ROOT, 'public', 'data', 'steam');
 
-const DEPTH = 500;
+const ALL = Infinity;
+const DEPTHS = { wishlist: ALL, upcoming: 10000, topsellers: 500 };
+/** An upcoming game on no popularity list still goes in "All upcoming" when it is this close to release. */
+const RELEVANT_DAYS = 180;
+const MIN_COVERAGE = 0.98;
 const NEW_DAYS = 90;
+const DETAIL_SHARDS = 50;
 const UA = 'AppSpy/1.0 (+https://appspy.factorialstudio.com)';
-/** Image paths are stored without this prefix to keep the page data small; the page adds it back. */
-const IMG = '';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const today = new Date().toISOString().slice(0, 10);
@@ -66,9 +89,13 @@ async function pool(items, size, fn) {
     while (next < items.length) { const i = next++; await fn(items[i], i); }
   }));
 }
+/** Drops empty fields, so thousands of rows stay small. 0 is kept: it is a real value. */
+function compactObj(o) {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== false && v !== '' && !(Array.isArray(v) && !v.length)));
+}
 
 /** GET with retries. Steam answers 429 when asked too fast; back off and try again. */
-async function get(url, { json = true, tries = 4 } = {}) {
+async function get(url, { json = true, tries = 5 } = {}) {
   let last;
   for (let attempt = 0; attempt < tries; attempt++) {
     try {
@@ -85,29 +112,77 @@ async function get(url, { json = true, tries = 4 } = {}) {
 // ── 1. the lists ─────────────────────────────────────────────────────────────
 
 /**
- * One of the store's search lists, in Steam's order. Each page is 100 rows; bundles and packages
- * are skipped, and so is anything that is not a game (category1=998 asks for games only).
- * Also keeps the release text exactly as the store shows it ("Q2 2027", "To be announced").
+ * One of the store's search lists, in Steam's order, as deep as asked. Each page is 100 rows;
+ * bundles and packages are skipped (category1=998 asks for games only). Keeps the release text
+ * exactly as the store shows it ("Q2 2027", "To be announced"), and Steam's own count of the list.
  */
-async function searchList(filter) {
-  const ids = []; const releaseText = {};
-  for (let start = 0; start < DEPTH; start += 100) {
+async function searchList(filter, depth) {
+  const ids = []; const seen = new Set(); const releaseText = {};
+  let total = null;
+  for (let start = 0; start < Math.min(depth, total ?? Infinity); start += 100) {
     const url = `https://store.steampowered.com/search/results/?query&start=${start}&count=100&filter=${filter}&category1=998&infinite=1&cc=us&l=english`;
     const data = await get(url);
+    total ??= Number(data.total_count) || 0;
     const rows = String(data.results_html || '').split('<a href=').slice(1);
     for (const row of rows) {
       if (/data-ds-packageid|data-ds-bundleid/.test(row)) continue;
-      const id = row.match(/data-ds-appid="(\d+)"/)?.[1];
-      if (!id || ids.includes(Number(id))) continue;
-      ids.push(Number(id));
+      const id = Number(row.match(/data-ds-appid="(\d+)"/)?.[1]);
+      if (!id || seen.has(id)) continue;
+      seen.add(id); ids.push(id);
       const rel = row.match(/class="search_released[^"]*">\s*([^<]*?)\s*</)?.[1];
       if (rel) releaseText[id] = rel;
     }
-    if (rows.length < 100) break;
-    await sleep(1200);
+    if (!rows.length) break;
+    if (start % 2000 === 1900) console.log(`      ${filter}: ${ids.length} of ${total}`);
+    await sleep(700);
   }
-  if (ids.length < 50) throw new Error(`${filter}: only ${ids.length} games came back`);
-  return { ids, releaseText };
+  const expected = Math.min(depth, total);
+  const coverage = expected ? ids.length / expected : 0;
+  console.log(`      ${filter}: ${ids.length} games; Steam lists ${total}; read ${(coverage * 100).toFixed(1)}% of ${expected}`);
+  if (coverage < MIN_COVERAGE) throw new Error(`${filter}: read ${ids.length} of ${expected}. Not publishing a partial list.`);
+  return { ids, releaseText, total, expected };
+}
+
+/**
+ * Every upcoming game on Steam, by IStoreQueryService. 1,000 ids per call is the most it returns.
+ * Only sort 2 keeps the same order between calls (checked 2026-11-30; the default order reshuffles,
+ * so paging through it repeats some games and skips others).
+ */
+async function everyUpcoming() {
+  const ids = new Set();
+  let total = null;
+  for (let start = 0; start < (total ?? Infinity); start += 1000) {
+    const input = {
+      context: { language: 'english', country_code: 'US' },
+      query: { start, count: 1000, sort: 2, filters: { coming_soon_only: true, type_filters: { include_games: true } } },
+    };
+    const data = await get(`https://api.steampowered.com/IStoreQueryService/Query/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`);
+    total ??= Number(data?.response?.metadata?.total_matching_records) || 0;
+    const page = data?.response?.ids || [];
+    for (const x of page) ids.add(x.appid);
+    if (!page.length) break;
+    await sleep(400);
+  }
+  const coverage = total ? ids.size / total : 0;
+  console.log(`      every upcoming game: ${ids.size}; Steam reports ${total}; ${(coverage * 100).toFixed(1)}%`);
+  if (coverage < 0.99) throw new Error(`every upcoming: read ${ids.size} of ${total}. Not publishing a partial list.`);
+  return { ids: [...ids], total };
+}
+
+/** Name, type and release for many games at once: what "All upcoming" and search need of all 62,000. */
+async function releaseInfo(appids) {
+  const out = {};
+  const batches = [];
+  for (let i = 0; i < appids.length; i += 100) batches.push(appids.slice(i, i + 100));
+  let done = 0;
+  await pool(batches, 3, async (batch) => {
+    const input = { ids: batch.map((appid) => ({ appid })), context: { language: 'english', country_code: 'US' }, data_request: { include_release: true } };
+    const data = await get(`https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`);
+    for (const item of data?.response?.store_items || []) if (item.success === 1) out[item.appid] = item;
+    if (++done % 100 === 0) console.log(`      release dates ${done * 100}/${appids.length}`);
+    await sleep(300);
+  });
+  return out;
 }
 
 async function mostPlayed() {
@@ -145,7 +220,8 @@ async function details(appids) {
   const out = {};
   const batches = [];
   for (let i = 0; i < appids.length; i += 100) batches.push(appids.slice(i, i + 100));
-  for (const batch of batches) {
+  let done = 0;
+  await pool(batches, 2, async (batch) => {
     const input = {
       ids: batch.map((appid) => ({ appid })),
       context: { language: 'english', country_code: 'US' },
@@ -157,8 +233,9 @@ async function details(appids) {
     };
     const data = await get(`https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`);
     for (const item of data?.response?.store_items || []) if (item.success === 1) out[item.appid] = item;
-    await sleep(800);
-  }
+    if (++done % 40 === 0) console.log(`      details ${done * 100}/${appids.length}`);
+    await sleep(600);
+  });
   return out;
 }
 
@@ -170,26 +247,23 @@ async function tagNames() {
 /**
  * Followers of each game's community hub, read one at a time.
  *
- * steamcommunity.com answers 429 to anyone who asks quickly, GitHub's runners included (2026-11-28:
- * four parallel requests from the PC got 377 answers out of 1,050 in 88 minutes and then the address
- * was blocked; one request every 1.5 s from a runner got 68 before three 429s in a row). So:
- *   - reads are FOLLOWER_GAP_MS apart, in priority order (the wishlist list first);
- *   - a 429 waits ten minutes (BACKOFF_MS), and the run gives up on followers only after three
- *     waits in a row fail, or past FOLLOWER_BUDGET_MS;
- *   - counts already read earlier the same day are kept and not asked again (see the caller), so
- *     the workflow's three daily runs add up.
+ * steamcommunity.com answers 429 to anyone who asks quickly, GitHub's runners included. Seen from a
+ * runner on 2026-11-28: about 60 reads are allowed, then 429 for roughly ten minutes. So reads are
+ * FOLLOWER_GAP_MS apart, in priority order; a 429 waits ten minutes; three in a row, or running
+ * past FOLLOWER_BUDGET_MS, ends the reading for this run. Counts already read earlier the same day
+ * are kept and not asked again, so the workflow's three daily runs add up (about 500 each).
  *
  * Returns appid -> count; a game whose hub does not exist yet maps to null. Games not reached are
  * absent, and the caller carries their last known count forward, marked with its date.
  */
 const FOLLOWER_GAP_MS = 3000;
 const FOLLOWER_BUDGET_MS = 100 * 60 * 1000;
-// Seen from a runner on 2026-11-28: about 60 reads are allowed, then 429 for roughly ten minutes,
-// then about 60 more. Waits of 2 and 5 minutes only ever got another 429, so each wait is ten.
 const BACKOFF_MS = [10, 10, 10].map((m) => m * 60 * 1000);
 
 async function readFollowers(appids) {
   const out = {};
+  // For a test run from a PC, where steamcommunity.com may already be refusing: carry every count.
+  if (process.env.STEAM_SKIP_FOLLOWERS) { console.log('      followers: skipped (STEAM_SKIP_FOLLOWERS)'); return out; }
   const started = Date.now();
   let blockedInARow = 0;
   for (let i = 0; i < appids.length; i++) {
@@ -224,97 +298,137 @@ async function playersNow(appid) {
   } catch { return null; }
 }
 
+/** Everything known about one game, split into what every row needs and what only the detail panel needs. */
 function shape(item, tags, shownText) {
   const basic = item.basic_info || {};
   const publishers = (basic.publishers || []).map((p) => p.name);
   const developers = (basic.developers || []).map((d) => d.name);
   const tagIds = (item.tags || []).map((t) => t.tagid);
   const assets = item.assets || {};
-  const img = (file) => (file && assets.asset_url_format ? IMG + assets.asset_url_format.replace('${FILENAME}', file) : null);
+  // Paths relative to Steam's image CDN; the page adds the host.
+  const img = (file) => (file && assets.asset_url_format ? assets.asset_url_format.replace('${FILENAME}', file) : null);
   const price = item.best_purchase_option;
   const reviews = item.reviews?.summary_filtered;
   const langs = item.supported_languages || [];
   const related = item.related_items || {};
   const plat = item.platforms || {};
-  return {
+  const { division, aaaBy } = divisionOf(publishers, tagIds);
+  const allTags = tagIds.slice(0, 20).map((id) => tags[id]).filter(Boolean);
+  const row = {
     appid: item.appid,
     name: item.name,
-    developers, publishers,
-    ...divisionOf(publishers, tagIds),
+    developers: developers.slice(0, 3),
+    publishers: publishers.slice(0, 3),
+    division,
     ...releaseOf(item, shownText),
     free: !!item.is_free,
     // The full price, not today's sale price: it is what the revenue estimate multiplies by.
     priceCents: price ? Number(price.original_price_in_cents ?? price.final_price_in_cents) || null : null,
     price: price?.formatted_final_price || (item.is_free ? 'Free' : null),
-    fullPrice: price?.formatted_original_price || null,
-    discountPct: price?.discount_pct || 0,
-    tags: tagIds.slice(0, 20).map((id) => tags[id]).filter(Boolean),
-    reviewCount: reviews?.review_count || 0,
+    discountPct: price?.discount_pct || null,
+    tags: allTags.slice(0, 6),
+    reviewCount: reviews?.review_count || null,
     reviewPct: reviews?.review_count ? reviews.percent_positive : null,
+    demo: !!(related.demo_appid?.length || related.demos?.length),
+    playtest: !!related.playtests?.length,
+    capsule: img(assets.small_capsule),
+  };
+  const detail = {
+    aaaBy,
+    allDevelopers: developers, allPublishers: publishers,
+    allTags,
+    fullPrice: price?.formatted_original_price || null,
     reviewLabel: reviews?.review_count ? reviews.review_score_label : null,
     platforms: ['windows', 'mac', 'linux'].filter((p) => plat[p]),
     deck: ({ 1: 'Unsupported', 2: 'Playable', 3: 'Verified' })[plat.steam_deck_compat_category] || null,
     vr: !!(plat.vr_support && Object.keys(plat.vr_support).length),
     languages: langs.filter((l) => l.supported).length,
     fullAudio: langs.filter((l) => l.full_audio).length,
-    demo: !!(related.demo_appid?.length || related.demos?.length),
-    playtest: !!related.playtests?.length,
-    description: (basic.short_description || '').trim().slice(0, 320),
+    description: (basic.short_description || '').trim().slice(0, 400),
     header: img(assets.header),
-    capsule: img(assets.small_capsule),
     screenshots: ((item.screenshots?.all_ages_screenshots) || []).slice(0, 4).map((s) => s.filename.replace(/\?t=\d+$/, '')),
     trailer: item.trailers?.highlights?.[0]?.trailer_name || null,
     links: (item.links || []).map((l) => l.url).slice(0, 6),
     ageRating: item.game_rating?.required_age || null,
   };
+  return { row, detail };
 }
 
 // ── main ─────────────────────────────────────────────────────────────────────
 
 const t0 = Date.now();
 await mkdir(SNAPS, { recursive: true });
-await mkdir(join(ROOT, 'public', 'data', 'steam'), { recursive: true });
+await mkdir(join(OUT, 'details'), { recursive: true });
 
 console.log('[1/4] lists');
-const wishlist = await searchList('popularwishlist');
-const upcoming = await searchList('popularcomingsoon');
-const topsellers = await searchList('topsellers');
+const wishlist = await searchList('popularwishlist', DEPTHS.wishlist);
+const upcoming = await searchList('popularcomingsoon', DEPTHS.upcoming);
+const topsellers = await searchList('topsellers', DEPTHS.topsellers);
 const played = await mostPlayed();
-console.log(`      wishlist ${wishlist.ids.length}, upcoming ${upcoming.ids.length}, topsellers ${topsellers.ids.length}, mostplayed ${played.length}`);
+
+const every = await everyUpcoming();
+
+console.log(`[1b/4] release dates for all ${every.ids.length} upcoming games`);
+const light = await releaseInfo(every.ids);
+// Upcoming games on no popularity list that release within RELEVANT_DAYS.
+const onPopular = new Set([...wishlist.ids, ...upcoming.ids]);
+const nearRelease = every.ids.filter((id) => {
+  const it = light[id];
+  if (!it || it.type !== 0 || onPopular.has(id)) return false;
+  const ts = it.release?.steam_release_date;
+  if (!ts || ['text_tba', 'text_comingsoon'].includes(it.release?.coming_soon_display)) return false;
+  const days = daysBetween(today, new Date(ts * 1000).toISOString().slice(0, 10));
+  return days >= 0 && days <= RELEVANT_DAYS;
+});
+console.log(`      ${nearRelease.length} more upcoming games on no popularity list release within ${RELEVANT_DAYS} days`);
 
 const shownText = { ...topsellers.releaseText, ...upcoming.releaseText, ...wishlist.releaseText };
-const all = [...new Set([...wishlist.ids, ...upcoming.ids, ...topsellers.ids, ...played.map((p) => p.appid)])];
+const all = [...new Set([...wishlist.ids, ...upcoming.ids, ...nearRelease, ...topsellers.ids, ...played.map((p) => p.appid)])];
 
 console.log(`[2/4] details for ${all.length} games`);
 const tags = await tagNames();
 const items = await details(all);
-const games = {};
+const games = {}; const detailOf = {};
+let notGames = 0; let noDetails = 0;
 for (const appid of all) {
   const item = items[appid];
-  if (!item || item.type !== 0) continue;                    // 0 is a game; hardware, DLC and tools are dropped
-  games[appid] = shape(item, tags, shownText[appid]);
+  if (!item) { noDetails++; continue; }
+  if (item.type !== 0) { notGames++; continue; }            // 0 is a game; hardware, DLC and tools are dropped
+  const { row, detail } = shape(item, tags, shownText[appid]);
+  games[appid] = row; detailOf[appid] = detail;
 }
+console.log(`      ${Object.keys(games).length} games; ${notGames} not games; ${noDetails} with no details from Steam`);
 
-const keep = (ids) => ids.filter((id) => games[id]).slice(0, DEPTH);
+const keep = (ids) => ids.filter((id) => games[id]);
 const lists = {
   wishlist: keep(wishlist.ids),
+  // Every upcoming game worth a row: the two popularity lists, then the ones releasing soon.
+  comingsoon: keep([...new Set([...wishlist.ids, ...upcoming.ids, ...nearRelease])]).filter((id) => games[id].comingSoon),
   upcoming: keep(upcoming.ids),
   topsellers: keep(topsellers.ids),
   mostplayed: keep(played.map((p) => p.appid)),
 };
 lists.newreleases = [...new Set([...lists.topsellers, ...lists.mostplayed])]
-  .filter((id) => { const g = games[id]; return g.releaseDate && !g.comingSoon && daysBetween(g.releaseDate, today) <= NEW_DAYS; })
-  .slice(0, DEPTH);
+  .filter((id) => { const g = games[id]; return g.releaseDate && !g.comingSoon && daysBetween(g.releaseDate, today) <= NEW_DAYS; });
 for (const p of played) if (games[p.appid]) { games[p.appid].peakPlayers = p.peak; games[p.appid].lastWeekRank = p.lastWeekRank || null; }
+const wishRank = Object.fromEntries(lists.wishlist.map((id, i) => [id, i + 1]));
 
 console.log('[3/4] followers and players');
 const released = [...new Set([...lists.topsellers, ...lists.mostplayed])];
-// Priority: the wishlist list in rank order, then Popular Upcoming, then new releases.
-const followerIds = [...new Set([...lists.wishlist, ...lists.upcoming, ...lists.newreleases])];
-const prevForCarry = await (async () => {
-  const files = (await readdir(SNAPS).catch(() => [])).filter((f) => f.endsWith('.json') && f.slice(0, 10) < today).sort();
-  return files.length ? readJson(join(SNAPS, files[files.length - 1]), null) : null;
-})();
+// FOLLOWER_PRIORITY: the order follower counts are read in, since not all fit in a day.
+//   1. the 1,000 most wishlisted
+//   2. every upcoming game with a date in the next 30 days, most wishlisted first
+//   3. Popular Upcoming's first 500
+//   4. new releases
+//   5. the rest of Top Wishlisted
+const soon = lists.comingsoon
+  .filter((id) => { const d = games[id].releaseDate; return d && daysBetween(today, d) >= 0 && daysBetween(today, d) <= 30; })
+  .sort((a, b) => (wishRank[a] ?? 1e9) - (wishRank[b] ?? 1e9));
+const followerIds = [...new Set([
+  ...lists.wishlist.slice(0, 1000), ...soon, ...lists.upcoming.slice(0, 500), ...lists.newreleases, ...lists.wishlist.slice(1000),
+])];
+const snapFiles = (await readdir(SNAPS).catch(() => [])).filter((f) => f.endsWith('.json') && f.slice(0, 10) < today).sort();
+const prev = snapFiles.length ? await readJson(join(SNAPS, snapFiles[snapFiles.length - 1]), null) : null;
 // Counts already read today by an earlier run are kept, so only the rest are asked for.
 const sameDay = await readJson(join(SNAPS, `${today}.json`), null);
 const readEarlierToday = {};
@@ -330,10 +444,10 @@ for (const appid of followerIds) {
     games[appid].followers = read[appid];
     games[appid].followersOn = today;
     if (read[appid] != null) fRead++;
-  } else if (prevForCarry?.followers?.[appid] != null) {
+  } else if (prev?.followers?.[appid] != null) {
     // Not reached today: keep the last count, with the day it was read, so the page can say so.
-    games[appid].followers = prevForCarry.followers[appid];
-    games[appid].followersOn = prevForCarry.followersOn?.[appid] || prevForCarry.date;
+    games[appid].followers = prev.followers[appid];
+    games[appid].followersOn = prev.followersOn?.[appid] || prev.date;
     fCarried++;
   }
 }
@@ -341,53 +455,84 @@ await pool(released, 6, async (appid) => { games[appid].playersNow = await playe
 console.log(`      followers read today for ${fRead} of ${followerIds.length}, carried from an earlier day for ${fCarried}; players for ${released.length}`);
 
 console.log('[4/4] snapshot and page data');
-const snapFiles = (await readdir(SNAPS).catch(() => [])).filter((f) => f.endsWith('.json') && f.slice(0, 10) < today).sort();
-const prev = snapFiles.length ? await readJson(join(SNAPS, snapFiles[snapFiles.length - 1]), null) : null;
 // The snapshot closest to seven days ago, for week-on-week growth.
 const weekFile = snapFiles.filter((f) => daysBetween(f.slice(0, 10), today) >= 7).pop();
 const week = weekFile ? await readJson(join(SNAPS, weekFile), null) : null;
-
 for (const g of Object.values(games)) {
   // Growth only between two counts actually read on their own days, never from a carried one.
   const fresh = (snap) => snap?.followers?.[g.appid] != null && (snap.followersOn?.[g.appid] || snap.date) === snap.date;
   if (g.followers != null && g.followersOn === today && fresh(prev)) g.followersD1 = g.followers - prev.followers[g.appid];
   if (g.followers != null && g.followersOn === today && fresh(week)) g.followersD7 = g.followers - week.followers[g.appid];
-  if (prev?.reviews?.[g.appid] != null) g.reviewsD1 = g.reviewCount - prev.reviews[g.appid];
+  if (g.reviewCount && prev?.reviews?.[g.appid] != null) g.reviewsD1 = g.reviewCount - prev.reviews[g.appid];
 }
 
-const ranks = Object.fromEntries(Object.entries(lists).map(([name, ids]) => [name, Object.fromEntries(ids.map((id, i) => [id, i + 1]))]));
-const snapshot = {
+// Ranks for movement. Coming Soon is ordered by date, not popularity, so it has none.
+const ranked = ['wishlist', 'upcoming', 'topsellers', 'mostplayed', 'newreleases'];
+const ranks = Object.fromEntries(ranked.map((name) => [name, Object.fromEntries(lists[name].map((id, i) => [id, i + 1]))]));
+await writeJson(join(SNAPS, `${today}.json`), {
   date: today,
   ranks,
   followers: Object.fromEntries(Object.values(games).filter((g) => g.followers != null).map((g) => [g.appid, g.followers])),
   // Only for counts carried from an earlier day: the day they were really read.
   followersOn: Object.fromEntries(Object.values(games).filter((g) => g.followers != null && g.followersOn && g.followersOn !== today).map((g) => [g.appid, g.followersOn])),
   players: Object.fromEntries(Object.values(games).filter((g) => g.playersNow != null).map((g) => [g.appid, g.playersNow])),
-  reviews: Object.fromEntries(Object.values(games).map((g) => [g.appid, g.reviewCount])),
-};
-await writeJson(join(SNAPS, `${today}.json`), snapshot);
+  reviews: Object.fromEntries(Object.values(games).filter((g) => g.reviewCount).map((g) => [g.appid, g.reviewCount])),
+});
 
+// One file per list: its rows in order, each with its rank, yesterday's rank and wishlist rank.
+const before = prev?.ranks || {};
+for (const [name, ids] of Object.entries(lists)) {
+  const rows = ids.map((id, i) => compactObj({
+    ...games[id],
+    rank: i + 1,
+    prevRank: ranked.includes(name) ? before[name]?.[id] ?? null : null,
+    wishlistRank: wishRank[id] ?? null,
+  }));
+  await writeJson(join(OUT, `list-${name}.json`), rows);
+}
+// The long fields, sharded so opening one game loads about 1/50th of them.
+const shards = Array.from({ length: DETAIL_SHARDS }, () => ({}));
+for (const [id, d] of Object.entries(detailOf)) shards[Number(id) % DETAIL_SHARDS][id] = compactObj(d);
+await Promise.all(shards.map((s, i) => writeJson(join(OUT, 'details', `${i}.json`), s)));
+// Search across every list: appid -> [name, wishlist, upcoming, topsellers, mostplayed, newreleases rank, on Coming Soon].
+const pos = (name) => Object.fromEntries(lists[name].map((id, i) => [id, i + 1]));
+const P = Object.fromEntries(ranked.map((n) => [n, pos(n)]));
+const inSoon = new Set(lists.comingsoon);
+const searchIndex = Object.fromEntries(Object.keys(games).map((id) => [id, [
+  games[id].name, P.wishlist[id] || 0, P.upcoming[id] || 0, P.topsellers[id] || 0, P.mostplayed[id] || 0, P.newreleases[id] || 0, inSoon.has(Number(id)) ? 1 : 0,
+]]));
+// Every other upcoming game on Steam, so search finds any of the 62,000: name, no list positions,
+// and its release text in the last slot instead of the "on All upcoming" flag.
+for (const id of every.ids) {
+  const it = light[id];
+  if (searchIndex[id] || !it || it.type !== 0 || !it.name) continue;
+  searchIndex[id] = [it.name, 0, 0, 0, 0, 0, releaseOf(it, null).releaseText || ''];
+}
+await writeJson(join(OUT, 'index.json'), searchIndex);
+
+const coverage = Object.fromEntries([['wishlist', wishlist], ['upcoming', upcoming], ['topsellers', topsellers]]
+  .map(([n, l]) => [n, { read: l.ids.length, steamTotal: l.total, asked: l.expected }]));
+coverage.every = { read: every.ids.length, steamTotal: every.total, asked: every.total };
 const run = {
   games: Object.keys(games).length,
   lists: Object.fromEntries(Object.entries(lists).map(([k, v]) => [k, v.length])),
+  coverage,
   followers_read: fRead,
   followers_carried: fCarried,
   followers_asked: followerIds.length,
   seconds: Math.round((Date.now() - t0) / 1000),
 };
-await writeJson(OUT, {
+await writeJson(join(OUT, 'meta.json'), {
   date: today,
   generatedAt: new Date().toISOString(),
   previous: prev?.date || null,
   weekAgo: week?.date || null,
   run,
   rules: { aaaPublishers: AAA_PUBLISHERS.map(([name]) => name), indieTag: INDIE_TAG },
-  lists,
-  before: prev?.ranks || null,
-  games,
 });
+await rm(join(OUT, 'latest.json'), { force: true });          // the single-file format used until 2026-11-30
 
 const top = (name) => lists[name].slice(0, 3).map((id) => games[id].name).join(', ');
+console.log(`      wishlist ${lists.wishlist.length}, all upcoming ${lists.comingsoon.length}, popular upcoming ${lists.upcoming.length}, top sellers ${lists.topsellers.length}, new ${lists.newreleases.length}; search index ${Object.keys(searchIndex).length}`);
 console.log(`      wishlist top: ${top('wishlist')}`);
-console.log(`      new releases: ${lists.newreleases.length}, top: ${top('newreleases')}`);
 console.log(`done in ${run.seconds}s`);
