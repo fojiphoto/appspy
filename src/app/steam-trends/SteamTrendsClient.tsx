@@ -145,7 +145,8 @@ export default function SteamTrendsClient() {
 
   const openRow = (appid: number) => {
     setOpen(open === appid ? null : appid);
-    const shard = String(appid % 50);
+    // Must match the collector: appids almost all end in 0, so the last digit is dropped first.
+    const shard = String(Math.floor(appid / 10) % 50);
     if (details[appid] || loading.current.has(`d${shard}`)) return;
     loading.current.add(`d${shard}`);
     fetchJson<Record<string, SteamDetail>>(`/data/steam/details/${shard}.json`)
@@ -411,7 +412,7 @@ export default function SteamTrendsClient() {
                       <td className="px-3 py-2 text-right whitespace-nowrap text-gray-300">
                         {g.releaseText || '–'}
                         {upcoming && soonDays != null && soonDays >= 0 && soonDays <= 30 && (
-                          <div className="text-[10px] text-emerald-400">{soonDays === 0 ? 'today' : `in ${soonDays} days`}</div>
+                          <div className="text-[10px] text-emerald-400">{soonDays === 0 ? 'today' : soonDays === 1 ? 'tomorrow' : `in ${soonDays} days`}</div>
                         )}
                       </td>
                       {upcoming ? (

@@ -49,7 +49,7 @@
  * FILES (public/data/steam/, fetched by the browser; one file per view so a view loads only its own)
  *   meta.json           date, run report, coverage, division rules
  *   list-<name>.json    the rows of one list, in its order
- *   details/<n>.json    the long fields of each game (description, images, links), by appid % 50
+ *   details/<n>.json    the long fields of each game (description, images, links), by floor(appid / 10) % 50
  *   index.json          appid -> name and position in every list, for search across all lists
  * and data/steam/snapshots/YYYY-MM-DD.json: ranks, followers, players and reviews for the day.
  */
@@ -492,7 +492,9 @@ for (const [name, ids] of Object.entries(lists)) {
 }
 // The long fields, sharded so opening one game loads about 1/50th of them.
 const shards = Array.from({ length: DETAIL_SHARDS }, () => ({}));
-for (const [id, d] of Object.entries(detailOf)) shards[Number(id) % DETAIL_SHARDS][id] = compactObj(d);
+// Steam appids almost all end in 0, so the last digit is dropped before taking the remainder;
+// plain appid % 50 put every game in 5 of the 50 files.
+for (const [id, d] of Object.entries(detailOf)) shards[Math.floor(Number(id) / 10) % DETAIL_SHARDS][id] = compactObj(d);
 await Promise.all(shards.map((s, i) => writeJson(join(OUT, 'details', `${i}.json`), s)));
 // Search across every list: appid -> [name, wishlist, upcoming, topsellers, mostplayed, newreleases rank, on Coming Soon].
 const pos = (name) => Object.fromEntries(lists[name].map((id, i) => [id, i + 1]));

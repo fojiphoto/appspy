@@ -8,7 +8,7 @@
  * The data is split so a view loads only what it shows (public/data/steam/):
  *   meta.json          date, run report, coverage, division rules
  *   list-<name>.json   SteamRow[] in the list's order
- *   details/<n>.json   appid -> SteamDetail, for appid % 50 === n
+ *   details/<n>.json   appid -> SteamDetail, for floor(appid / 10) % 50 === n
  *   index.json         every upcoming game on Steam (about 62,000) plus every listed game, for search
  * Empty fields are left out of the files, so most fields below are optional.
  */
