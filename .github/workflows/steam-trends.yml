@@ -16,6 +16,13 @@ on:
     - cron: '30 9 * * *'    # 09:30 UTC = 14:30 in Lahore
     - cron: '30 17 * * *'   # 17:30 UTC = 22:30 in Lahore
   workflow_dispatch:
+  # A change to the collector runs it at once, so a fix shows on the site the same hour. The data
+  # commits the run makes touch neither path, so they do not start another run.
+  push:
+    branches: [master]
+    paths:
+      - 'scripts/steam/**'
+      - '.github/workflows/steam-trends.yml'
 
 permissions:
   contents: write
