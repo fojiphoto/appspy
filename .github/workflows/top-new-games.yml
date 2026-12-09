@@ -11,9 +11,17 @@ name: Top New Games (daily)
 # "top-new-state-seed" release asset is used, and failing that the collector rebuilds the state
 # from nothing, which takes about three hours once.
 
+# Four chances a day. GitHub starts scheduled runs late (by up to eleven hours in Nov-Dec 2026)
+# and sometimes not at all: Dec 3, 2026 got no run. Each scheduled run first checks whether
+# today's snapshot is already committed and stops at once if it is, so the day is collected by
+# whichever run gets there first and the others cost a few seconds. A run started by hand always
+# collects.
 on:
   schedule:
-    - cron: '0 1 * * *'   # 01:00 UTC = 06:00 in Lahore
+    - cron: '0 1 * * *'    # 01:00 UTC = 06:00 in Lahore
+    - cron: '0 7 * * *'    # 07:00 UTC = 12:00 in Lahore
+    - cron: '0 13 * * *'   # 13:00 UTC = 18:00 in Lahore
+    - cron: '0 19 * * *'   # 19:00 UTC = 00:00 in Lahore
   workflow_dispatch:
 
 permissions:
@@ -24,7 +32,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: data/top-new/snapshots
+      - id: due
+        run: |
+          today=$(date -u +%F)
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "Started by hand: collecting."; echo "due=true" >> "$GITHUB_OUTPUT"
+          elif [ -f "data/top-new/snapshots/$today.json" ]; then
+            echo "$today is already collected; nothing to do."; echo "due=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "$today is not collected yet: collecting."; echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
+
   collect:
+    needs: check
+    if: needs.check.outputs.due == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
