@@ -26,6 +26,14 @@ interface Props {
   /** Height reserved for a responsive unit before it fills. */
   minHeight?: number;
   className?: string;
+  /**
+   * Asked for in this slot's place when Google returns no ad for it, once. The rails use it: a
+   * 300x600 has far fewer bidders than a 300x250, so an unfilled skyscraper asks for a
+   * rectangle instead of leaving the side of the page empty.
+   */
+  fallback?: { placement: AdPlacement; width?: number; height?: number; minHeight?: number };
+  /** Keep the slot's space when it stays empty, so the page does not shift (the rails). */
+  keepSpace?: boolean;
 }
 
 export default function AdSlot(props: Props) {
@@ -45,9 +53,10 @@ function parseStyle(css: string): React.CSSProperties {
   );
 }
 
-function Unit({ placement, width, height, minHeight = 90, className = '' }: Props) {
+function Unit({ placement, width, height, minHeight = 90, className = '', fallback, keepSpace }: Props) {
   const ref = useRef<HTMLModElement>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [unfilled, setUnfilled] = useState(false);
   const fixed = !!(width && height);
   const { style: nativeStyle, ...native } = AD_NATIVE[placement] ?? {};
 
@@ -70,8 +79,8 @@ function Unit({ placement, width, height, minHeight = 90, className = '' }: Prop
 
     const check = () => {
       const status = ins.getAttribute('data-ad-status');
-      if (status === 'unfilled') setCollapsed(true);
-      if (status === 'filled') setCollapsed(false);
+      if (status === 'unfilled') { setUnfilled(true); setCollapsed(true); }
+      if (status === 'filled') { setUnfilled(false); setCollapsed(false); }
     };
     const observer = new MutationObserver(check);
     observer.observe(ins, { attributes: true, attributeFilter: ['data-ad-status'] });
@@ -92,6 +101,13 @@ function Unit({ placement, width, height, minHeight = 90, className = '' }: Prop
   const style: React.CSSProperties = fixed
     ? { display: 'inline-block', width, height }
     : { display: 'block', width: '100%', minHeight, ...(nativeStyle ? parseStyle(nativeStyle) : {}) };
+
+  if (unfilled && fallback) {
+    return <Unit {...fallback} className={className} keepSpace={keepSpace} />;
+  }
+  if (collapsed && keepSpace) {
+    return <div className={`ad-slot ${className}`} style={{ width, minHeight: height }} aria-hidden="true" />;
+  }
 
   return (
     <div className={`ad-slot ${className}`} hidden={collapsed}>
