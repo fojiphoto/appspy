@@ -24,3 +24,26 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* AdSense units (src/components/AdSlot.tsx). */
+.ad-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow: hidden;
+}
+.ad-slot[hidden] { display: none; }
+.ad-slot > ins { max-width: 100%; }
+.ad-slot__label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+/* While Google decides, the reserved space stays (so nothing jumps when the ad lands) but the
+   label waits: a labelled empty box reads as broken. */
+.ad-slot:has(ins.adsbygoogle):not(:has(ins[data-ad-status='filled'])) .ad-slot__label {
+  visibility: hidden;
+}

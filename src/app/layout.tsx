@@ -4,6 +4,7 @@ import "./globals.css";
 import Sidebar from "@/components/Sidebar";
 import Topbar from "@/components/Topbar";
 import Analytics from "@/components/Analytics";
+import PageAds from "@/components/PageAds";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 
@@ -26,7 +27,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
             <Topbar />
             <main className="flex-1 overflow-y-auto">
+              <PageAds position="top" />
               {children}
+              <PageAds position="bottom" />
             </main>
           </div>
         </div>
