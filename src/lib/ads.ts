@@ -43,14 +43,14 @@ export const AD_NATIVE: Partial<Record<AdPlacement, Record<string, string>>> = {
   inArticle: { 'data-ad-format': 'fluid', 'data-ad-layout': 'in-article', style: 'text-align:center' },
 };
 
-/** How many list rows between two list ads. */
-export const LIST_AD_EVERY = 15;
+/** How many list rows between two list ads (the owner asked for every 10 on 2026-12-15). */
+export const LIST_AD_EVERY = 10;
 
 /**
  * At most this many ads in one list. Steam Trends can show thousands of rows ("Show 1,000
- * more"); an ad every 15 of those would be dozens of requests nobody scrolls to.
+ * more"); an ad every 10 of those would be a hundred requests nobody scrolls to.
  */
-export const MAX_LIST_ADS = 10;
+export const MAX_LIST_ADS = 20;
 
 /**
  * Pages that carry no ads. The "coming soon" pages have no content of their own, and AdSense

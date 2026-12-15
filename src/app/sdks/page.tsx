@@ -1,6 +1,9 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
+import { Fragment } from 'react';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
 import { Package, Search, Loader2, Star } from 'lucide-react';
 
 const POPULAR_SDKS = [
@@ -93,8 +96,9 @@ export default function SDKsPage() {
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-3">
-                  {results.map((app: any) => (
-                    <Link key={app.appId} href={`/app?id=${app.appId}`}>
+                  {results.map((app: any, i: number) => (
+                    <Fragment key={app.appId}>
+                    <Link href={`/app?id=${app.appId}`}>
                       <div className="bg-[#13151a] border border-gray-800/60 rounded-xl p-3 hover:border-cyan-600/50 transition-colors flex gap-3 items-center">
                         <img src={app.icon} referrerPolicy="no-referrer"
                           className="w-12 h-12 rounded-xl shrink-0 object-cover" alt="" />
@@ -108,6 +112,8 @@ export default function SDKsPage() {
                         </div>
                       </div>
                     </Link>
+                    {adAfterRow(i, results.length) && <ListAd />}
+                    </Fragment>
                   ))}
                 </div>
               )}

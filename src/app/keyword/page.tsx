@@ -1,6 +1,9 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
+import { Fragment } from 'react';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
 import {
   Search, Loader2, Star, TrendingUp, ChevronRight,
   Zap, Shield, Target, BarChart2, ArrowRight, Hash,
@@ -363,7 +366,8 @@ export default function KeywordPage() {
                   : data.results.map((app: any, i: number) => {
                       const est = estimateDailyDownloads(i + 1, app.genreId || 'GAME', country);
                       return (
-                        <Link key={app.appId} href={`/app?id=${app.appId}&store=${store}`}>
+                        <Fragment key={app.appId}>
+                        <Link href={`/app?id=${app.appId}&store=${store}`}>
                           <div className="grid grid-cols-[40px_1fr_80px_100px_110px] items-center px-5 py-3 hover:bg-white/5 transition-colors group">
 
                             {/* Rank */}
@@ -410,6 +414,8 @@ export default function KeywordPage() {
                             </div>
                           </div>
                         </Link>
+                        {adAfterRow(i, data.results.length) && <ListAd />}
+                        </Fragment>
                       );
                     })
                 }

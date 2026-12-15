@@ -3,6 +3,9 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 
 import Link from 'next/link';
+import { Fragment } from 'react';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
 import { Search, Star, Download, Loader2 } from 'lucide-react';
 import { formatNumber, estimateDailyDownloads } from '@/lib/estimates';
 
@@ -82,7 +85,8 @@ function SearchContent() {
             {results.map((app: any, i: number) => {
               const est = estimateDailyDownloads(i + 1, app.genreId || 'GAME', country);
               return (
-                <Link key={app.appId} href={`/app?id=${app.appId}`}>
+                <Fragment key={app.appId}>
+                <Link href={`/app?id=${app.appId}`}>
                   <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 hover:border-purple-600 transition-colors flex gap-4 items-center">
                     <img src={app.icon} alt={app.title} referrerPolicy="no-referrer" className="w-16 h-16 rounded-xl shrink-0 border border-gray-800 object-cover" />
                     <div className="flex-1 min-w-0">
@@ -101,6 +105,8 @@ function SearchContent() {
                     </div>
                   </div>
                 </Link>
+                {adAfterRow(i, results.length) && <ListAd />}
+                </Fragment>
               );
             })}
           </div>

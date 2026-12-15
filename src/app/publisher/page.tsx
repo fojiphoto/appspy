@@ -3,6 +3,9 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import Link from 'next/link';
+import { Fragment } from 'react';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
 import { Star, Download, Package, Loader2, ArrowLeft } from 'lucide-react';
 import { formatNumber, estimateDailyDownloads, estimateDailyRevenue } from '@/lib/estimates';
 import { useRouter } from 'next/navigation';
@@ -89,7 +92,8 @@ function PublisherContent() {
             const est = estimateDailyDownloads(i + 1, app.genreId || 'default', 'us');
             const rev = estimateDailyRevenue(i + 1, 'us');
             return (
-              <Link key={app.appId} href={`/app?id=${app.appId}`}>
+              <Fragment key={app.appId}>
+              <Link href={`/app?id=${app.appId}`}>
                 <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 hover:border-purple-600 transition-colors h-full">
                   <div className="flex gap-3 items-start">
                     <img src={app.icon} alt={app.title} referrerPolicy="no-referrer" className="w-14 h-14 rounded-xl shrink-0 object-cover" />
@@ -116,6 +120,8 @@ function PublisherContent() {
                   </div>
                 </div>
               </Link>
+              {adAfterRow(i, sorted.length) && <ListAd />}
+              </Fragment>
             );
           })}
         </div>
