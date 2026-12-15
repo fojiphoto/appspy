@@ -5,6 +5,8 @@ import {
   type Division, type SteamDetail, type SteamIndex, type SteamListName, type SteamMeta, type SteamRow,
   SALES_PER_REVIEW, WISHLISTS_PER_FOLLOWER, compact, estRevenue, estSales, estWishlists, steamImg,
 } from '@/lib/steam';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
 
 type View = SteamListName | 'rising';
 
@@ -446,7 +448,7 @@ export default function SteamTrendsClient() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((g) => {
+              {rows.map((g, i) => {
                 const isOpen = open === g.appid;
                 const d = details[g.appid];
                 const devs = g.developers || []; const pubs = g.publishers || [];
@@ -568,6 +570,7 @@ export default function SteamTrendsClient() {
                         </td>
                       </tr>
                     )}
+                    {adAfterRow(i, rows.length) && <ListAd colSpan={COLS} />}
                   </Fragment>
                 );
               })}

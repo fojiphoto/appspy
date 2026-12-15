@@ -6,6 +6,8 @@ import {
   type ListName, type TopNewData, type TopNewGame, type TopNewRow,
   UA_SCENARIOS, REVENUE_PER_INSTALL, compact, money, revenueRange, rowsOf, uaSpend,
 } from '@/lib/topNew';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
 
 const WINDOWS = ['30', '60', '90', '180', '270'] as const;
 const WINDOW_LABEL: Record<string, string> = { '30': '1 month', '60': '2 months', '90': '3 months', '180': '6 months', '270': '9 months' };
@@ -286,7 +288,7 @@ export default function TopNewGamesClient({ data }: { data: TopNewData }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((g) => {
+            {rows.map((g, i) => {
               const rev = revenueRange(g);
               const ua = uaSpend(g.installs);
               const isOpen = open === g.pkg;
@@ -365,6 +367,7 @@ export default function TopNewGamesClient({ data }: { data: TopNewData }) {
                       </td>
                     </tr>
                   )}
+                  {adAfterRow(i, rows.length) && <ListAd colSpan={10} />}
                 </Fragment>
               );
             })}
@@ -469,8 +472,9 @@ export default function TopNewGamesClient({ data }: { data: TopNewData }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {undated.slice(0, 100).map((g) => (
-                    <tr key={g.pkg} className="border-t border-white/5">
+                  {undated.slice(0, 100).map((g, i, list) => (
+                    <Fragment key={g.pkg}>
+                    <tr className="border-t border-white/5">
                       <td className="px-2 py-1.5">
                         <a href={playUrl(g.pkg)} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 hover:text-indigo-300">
                           <Icon src={g.icon} />
@@ -491,6 +495,8 @@ export default function TopNewGamesClient({ data }: { data: TopNewData }) {
                       <td className="px-2 py-1.5 text-right text-gray-300">{g.updated ? fmtDate(g.updated) : '–'}</td>
                       <td className="px-2 py-1.5 text-right text-gray-300">{fmtDate(g.firstSeen)}</td>
                     </tr>
+                    {adAfterRow(i, list.length) && <ListAd colSpan={7} />}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

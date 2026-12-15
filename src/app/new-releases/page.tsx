@@ -1,4 +1,7 @@
 'use client';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
+import { Fragment } from 'react';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
@@ -369,7 +372,10 @@ export default function NewReleasesPage() {
           {expandedGroups[group.label] && (
             <div className="divide-y divide-gray-800/30">
               {group.apps.map((app, i) => (
-                <AppRow key={app.appId} app={app} rank={i + 1} store={store} />
+                <Fragment key={app.appId}>
+                  <AppRow app={app} rank={i + 1} store={store} />
+                  {adAfterRow(i, group.apps.length) && <ListAd />}
+                </Fragment>
               ))}
             </div>
           )}

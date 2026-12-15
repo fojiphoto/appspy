@@ -8,9 +8,10 @@ import { ADSENSE_CLIENT, ADSENSE_SCRIPT_URL, AD_NATIVE, AD_SLOTS, pageHasAds, ty
 /**
  * One AdSense unit, ported from GameZone's (gameportal components/AdSlot.tsx).
  *
- * Space is reserved up front so the page does not jump when the ad arrives, and the whole slot,
- * label included, collapses if Google has nothing to show or an ad blocker stops the script: an
- * empty "Advertisement" box is worse than no box.
+ * Either a fixed size (`width` + `height`: rails and rectangles) or full-width responsive
+ * (banners and native units). Space is reserved up front so the page does not jump when the ad
+ * arrives, and the whole slot, label included, collapses if Google has nothing to show or an ad
+ * blocker stops the script: an empty "Advertisement" box is worse than no box.
  */
 
 /** No AdSense script by now means an ad blocker stopped it, or it failed. */
@@ -18,33 +19,50 @@ const BLOCKED_AFTER_MS = 8000;
 
 const DEV = process.env.NODE_ENV !== 'production';
 
-export default function AdSlot({ placement, minHeight = 90, className = '' }: {
+interface Props {
   placement: AdPlacement;
-  /** Height reserved before the unit fills. */
+  width?: number;
+  height?: number;
+  /** Height reserved for a responsive unit before it fills. */
   minHeight?: number;
   className?: string;
-}) {
+}
+
+export default function AdSlot(props: Props) {
   const pathname = usePathname();
   if (!pageHasAds(pathname)) return null;
   // Keyed on the path: client-side navigation reuses the layout, and an <ins> AdSense has
   // already filled is never filled again.
-  return <Unit key={pathname} placement={placement} minHeight={minHeight} className={className} />;
+  return <Unit key={pathname} {...props} />;
 }
 
-function Unit({ placement, minHeight, className }: { placement: AdPlacement; minHeight: number; className: string }) {
+function parseStyle(css: string): React.CSSProperties {
+  return Object.fromEntries(
+    css.split(';').filter(Boolean).map((d) => {
+      const [k, v] = d.split(':');
+      return [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.trim()];
+    })
+  );
+}
+
+function Unit({ placement, width, height, minHeight = 90, className = '' }: Props) {
   const ref = useRef<HTMLModElement>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const native = AD_NATIVE[placement];
+  const fixed = !!(width && height);
+  const { style: nativeStyle, ...native } = AD_NATIVE[placement] ?? {};
 
   useEffect(() => {
     const ins = ref.current;
     if (!ins) return;
+    // A unit hidden by a breakpoint (a rail on a narrow screen) has no width, and AdSense
+    // rejects it. It is simply not requested.
+    if (ins.offsetWidth === 0) return;
 
     // Strict mode runs effects twice; a second push for the same <ins> throws.
     if (!ins.dataset.adsbygoogleStatus) {
       try {
-        ((window as unknown as { adsbygoogle: unknown[] }).adsbygoogle =
-          (window as unknown as { adsbygoogle?: unknown[] }).adsbygoogle || []).push({});
+        const w = window as unknown as { adsbygoogle?: unknown[] };
+        (w.adsbygoogle = w.adsbygoogle || []).push({});
       } catch {
         // The slot never gets a status, so the timer below collapses it.
       }
@@ -71,6 +89,10 @@ function Unit({ placement, minHeight, className }: { placement: AdPlacement; min
     };
   }, []);
 
+  const style: React.CSSProperties = fixed
+    ? { display: 'inline-block', width, height }
+    : { display: 'block', width: '100%', minHeight, ...(nativeStyle ? parseStyle(nativeStyle) : {}) };
+
   return (
     <div className={`ad-slot ${className}`} hidden={collapsed}>
       <Script id="adsense" src={ADSENSE_SCRIPT_URL} strategy="afterInteractive" crossOrigin="anonymous" />
@@ -78,10 +100,12 @@ function Unit({ placement, minHeight, className }: { placement: AdPlacement; min
       <ins
         ref={ref}
         className="adsbygoogle"
-        style={{ display: 'block', width: '100%', minHeight }}
+        style={style}
         data-ad-client={ADSENSE_CLIENT}
         data-ad-slot={AD_SLOTS[placement]}
-        {...(native ?? { 'data-ad-format': 'horizontal', 'data-full-width-responsive': 'true' })}
+        {...(Object.keys(native).length
+          ? native
+          : !fixed && { 'data-ad-format': 'horizontal', 'data-full-width-responsive': 'true' })}
         {...(DEV && { 'data-adtest': 'on' })}
       />
     </div>

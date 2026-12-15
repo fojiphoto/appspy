@@ -1,4 +1,7 @@
 'use client';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
+import { Fragment } from 'react';
 import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -334,7 +337,7 @@ function ExplorerView({ store, filters, setFilters }: {
               </thead>
               <tbody className="divide-y divide-gray-800">
                 {apps.map((app, i) => (
-                  <tr key={app.appId} className="hover:bg-gray-800/40 transition-colors">
+                  <Fragment key={app.appId}><tr className="hover:bg-gray-800/40 transition-colors">
                     <td className="px-3 py-3 text-gray-500 text-sm">{i + 1}</td>
                     <td className="px-3 py-3">
                       {isAmazon ? (
@@ -390,6 +393,8 @@ function ExplorerView({ store, filters, setFilters }: {
                       <span className="bg-green-500/15 text-green-400 text-xs px-2 py-0.5 rounded-full font-medium">Live</span>
                     </td>
                   </tr>
+                  {adAfterRow(i, apps.length) && <ListAd colSpan={12} />}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -502,7 +507,7 @@ function SearchView({ store, country }: { store: string; country: string }) {
             </thead>
             <tbody className="divide-y divide-gray-800">
               {results.map((app, i) => (
-                <tr key={app.appId} className="hover:bg-gray-800/40 transition-colors">
+                <Fragment key={app.appId}><tr className="hover:bg-gray-800/40 transition-colors">
                   <td className="px-4 py-3 text-gray-500 text-sm">{i + 1}</td>
                   <td className="px-4 py-3">
                     <Link href={`/app?id=${app.appId}${store === 'apple' ? '&store=apple' : ''}`} className="flex items-center gap-3 group">
@@ -527,6 +532,8 @@ function SearchView({ store, country }: { store: string; country: string }) {
                     ~{formatNumber(estimateDailyDownloads(i + 1, app.genreId || 'APPLICATION', country))}/day
                   </td>
                 </tr>
+                {adAfterRow(i, results.length) && <ListAd colSpan={12} />}
+                </Fragment>
               ))}
             </tbody>
           </table>

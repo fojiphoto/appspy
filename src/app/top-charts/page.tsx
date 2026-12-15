@@ -1,4 +1,7 @@
 'use client';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
+import { Fragment } from 'react';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import AppCard from '@/components/AppCard';
 import FilterBar from '@/components/FilterBar';
@@ -183,8 +186,11 @@ export default function TopChartsPage() {
       {/* App grid */}
       {!loading && !error && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {apps.map(app => (
-            <AppCard key={app.appId} {...app} store={store} />
+          {apps.map((app, i) => (
+            <Fragment key={app.appId}>
+              <AppCard {...app} store={store} />
+              {adAfterRow(i, apps.length) && <ListAd />}
+            </Fragment>
           ))}
         </div>
       )}

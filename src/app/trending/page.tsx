@@ -1,4 +1,7 @@
 'use client';
+import { adAfterRow } from '@/lib/ads';
+import ListAd from '@/components/ListAd';
+import { Fragment } from 'react';
 import { useState, useEffect } from 'react';
 import AppCard from '@/components/AppCard';
 import { Flame, Loader2 } from 'lucide-react';
@@ -58,7 +61,12 @@ export default function TrendingPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {apps.map(app => <AppCard key={app.appId} {...app} />)}
+          {apps.map((app, i) => (
+            <Fragment key={app.appId}>
+              <AppCard {...app} />
+              {adAfterRow(i, apps.length) && <ListAd />}
+            </Fragment>
+          ))}
         </div>
       )}
     </div>
