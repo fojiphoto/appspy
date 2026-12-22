@@ -117,9 +117,26 @@ async function get(url, { json = true, tries = 5 } = {}) {
  * exactly as the store shows it ("Q2 2027", "To be announced"), and Steam's own count of the list.
  */
 async function searchList(filter, depth) {
+  // A live list (Top Sellers especially) can reorder between page reads, so a game may appear on
+  // two pages and the read falls a few short. Read the whole list again, up to three times, and
+  // keep the fullest read; only then refuse to publish.
+  let best;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const read = await readSearchList(filter, depth);
+    if (!best || read.ids.length > best.ids.length) best = read;
+    if (best.coverage >= MIN_COVERAGE) break;
+    console.log(`      ${filter}: read ${read.ids.length} of ${read.expected} (attempt ${attempt}); reading again`);
+    await sleep(5000);
+  }
+  if (best.coverage < MIN_COVERAGE) throw new Error(`${filter}: read ${best.ids.length} of ${best.expected}. Not publishing a partial list.`);
+  return best;
+}
+
+async function readSearchList(filter, depth) {
   const ids = []; const seen = new Set(); const releaseText = {};
   let total = null;
-  for (let start = 0; start < Math.min(depth, total ?? Infinity); start += 100) {
+  // Keeps paging past `depth` (up to two extra pages) when repeats left the list short.
+  for (let start = 0; ids.length < depth && start < Math.min(depth + 200, total ?? Infinity); start += 100) {
     const url = `https://store.steampowered.com/search/results/?query&start=${start}&count=100&filter=${filter}&category1=998&infinite=1&cc=us&l=english`;
     const data = await get(url);
     total ??= Number(data.total_count) || 0;
@@ -136,11 +153,11 @@ async function searchList(filter, depth) {
     if (start % 2000 === 1900) console.log(`      ${filter}: ${ids.length} of ${total}`);
     await sleep(700);
   }
+  ids.splice(depth);
   const expected = Math.min(depth, total);
   const coverage = expected ? ids.length / expected : 0;
   console.log(`      ${filter}: ${ids.length} games; Steam lists ${total}; read ${(coverage * 100).toFixed(1)}% of ${expected}`);
-  if (coverage < MIN_COVERAGE) throw new Error(`${filter}: read ${ids.length} of ${expected}. Not publishing a partial list.`);
-  return { ids, releaseText, total, expected };
+  return { ids, releaseText, total, expected, coverage };
 }
 
 /**
