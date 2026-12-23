@@ -355,16 +355,31 @@ function themes(games) {
 
 /**
  * The "small-team" list: the games a small studio could plausibly build and that live on ad
- * revenue. Both tests use only what Play declares about the game:
+ * revenue. The tests use what Play shows for the game:
  *
  *   - it shows ads ("Contains ads" on its Play page), and
- *   - it is not a role-playing, strategy or casino game.
+ *   - it is not a role-playing, strategy or casino game,
+ *   - its developer is not one of the big publishers below, and
+ *   - its title does not name a slot or casino game (many are filed under Board or Simulation).
  *
  * A big-budget launch such as a new PUBG or Free Fire build is a new game by release date, and
- * stays in the "all free games" list, but it sells purchases and shows no ads, so it is not here.
+ * stays in the "all free games" list. Most show no ads, but some do (BGMI Air by KRAFTON reached
+ * #2 of this list on 2026-12-23), so the publisher test catches the rest. Mid-size casual
+ * publishers (Azur Games, Habby, Voodoo...) stay: a small team can build what they publish.
  */
 const HEAVY_GENRES = new Set(['GAME_ROLE_PLAYING', 'GAME_STRATEGY', 'GAME_CASINO']);
-const isSmallTeam = (g) => g.free && g.ads && !HEAVY_GENRES.has(g.genreId);
+const BIG_PUBLISHERS = new RegExp('\\b(' + [
+  'krafton', 'tencent', 'level infinite', 'proxima beta', 'garena', 'netease', 'mihoyo', 'hoyoverse',
+  'cognosphere', 'supercell', 'activision', 'blizzard', 'electronic arts', 'ea swiss',
+  'ubisoft', 'gameloft', 'playrix', 'moon active', 'zynga', 'scopely', 'playtika', 'nexon',
+  'netmarble', 'ncsoft', 'com2us', 'lilith', 'funplus', 'square enix', 'bandai namco', 'sega',
+  'konami', 'capcom', 'nintendo', 'sony', 'microsoft', 'mojang', 'warner bros', 'take-two', '2k',
+  'rockstar', 'moonton', 'bytedance', 'nuverse', 'yostar', 'igg', 'tap4fun', 'pearl abyss',
+  'smilegate', 'kakao games', 'cygames', 'gungho', 'dream games', 'peak games', 'roblox', 'epic games',
+].join('|') + ')\\b|^king(\\.com)?( ltd\\.?)?$', 'i');   // King (Candy Crush) only by its exact name
+const CASINO_TITLE = /\b(slots?|jackpots?|casino|poker|roulette|blackjack|baccarat|bingo|teen ?patti|rummy|pachinko|scatter|fortune|wealth|lucky ?spin|spin ?win|777)\b/i;
+const isSmallTeam = (g) => g.free && g.ads && !HEAVY_GENRES.has(g.genreId)
+  && !BIG_PUBLISHERS.test(g.developer || '') && !CASINO_TITLE.test(g.title || '');
 
 /** What the site needs of one game. Rank, age and installs per day are worked out on the page. */
 function slim(g, prev) {
